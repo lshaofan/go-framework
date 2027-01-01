@@ -24,12 +24,15 @@ func DecodeJSON(body io.Reader, dst any, strict, useNumber bool) error {
 	if useNumber {
 		dec.UseNumber()
 	}
-	// Decoding into an interface holding a pointer retains custom UnmarshalJSON
-	// and lets us distinguish a top-level null without a second copy of the body.
-	if err := dec.Decode(&dst); err != nil {
+	// A non-null value is decoded into the original target (including custom
+	// UnmarshalJSON methods). null clears only this outer pointer, even when
+	// the caller supplied a pointer-to-pointer. No second copy of the body.
+	holder := reflect.New(dest.Type())
+	holder.Elem().Set(dest)
+	if err := dec.Decode(holder.Interface()); err != nil {
 		return err
 	}
-	if dst == nil {
+	if holder.Elem().IsNil() {
 		return errors.New("null body")
 	}
 	// A Token is enough to reject another value without building its object tree.
