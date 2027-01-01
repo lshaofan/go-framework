@@ -4,6 +4,7 @@ package helper
 
 // ErrorModel 错误模型
 type ErrorModel struct {
+	cause      error
 	Code       int         `json:"code" `
 	Message    string      `json:"message" `
 	Result     interface{} `json:"result"`
@@ -16,4 +17,12 @@ func NewErrorModel(code int, message string, result interface{}, httpStatus int)
 
 func (e *ErrorModel) Error() string {
 	return e.Message
+}
+
+// Unwrap exposes internal diagnostics to errors.Is/As, never to JSON.
+func (e *ErrorModel) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.cause
 }

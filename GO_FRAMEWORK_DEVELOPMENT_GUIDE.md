@@ -1,6 +1,8 @@
 # go-framework 开发规范指南
 
-本文档为 AI Agent 和开发者提供使用 `github.com/lshaofan/go-framework` 包进行开发的完整规范指南。
+> 以下为原有 Gin 工程示例。v2 的响应、上下文和参数规则以 [README](README.md) 和测试为准。
+
+本文档为 AI Agent 和开发者提供使用 `github.com/lshaofan/go-framework/v2` 包进行开发的完整规范指南。
 
 ## 目录
 
@@ -20,8 +22,10 @@
 ## 1. 包结构概览
 
 ```
-github.com/lshaofan/go-framework/
+github.com/lshaofan/go-framework/v2/
 └── pkg/
+    ├── api/              # 仅依赖标准库的请求与响应
+    ├── openapi/          # OpenAPI 3.1 文档组件
     └── helper/
         ├── dto.go           # 请求基类 BaseRequest, IBaseRequest
         ├── web_response.go  # 响应结构 DefaultResult, PageList, Response
@@ -40,10 +44,10 @@ github.com/lshaofan/go-framework/
 ### 导入方式
 
 ```go
-import "github.com/lshaofan/go-framework/pkg/helper"
+import "github.com/lshaofan/go-framework/v2/pkg/helper"
 
 // 如果项目中有同名 helper 包，使用别名
-import web "github.com/lshaofan/go-framework/pkg/helper"
+import web "github.com/lshaofan/go-framework/v2/pkg/helper"
 ```
 
 ---
@@ -126,12 +130,8 @@ func NewErrorModel(code int, message string, result interface{}, httpStatus int)
 ### 2.6 API 响应 (Response)
 
 ```go
-// Response API 统一响应格式
-type Response struct {
-    Code    int    `json:"code"`
-    Result  any    `json:"result"`
-    Message string `json:"message"`
-}
+// HTTP 输出类型。DefaultResult 仅供服务层与 Action 之间传递。
+type Response = api.Response[any]
 ```
 
 ---
@@ -191,7 +191,7 @@ Response ← Action ← (HandleResult)
 ```go
 package dto
 
-import "github.com/lshaofan/go-framework/pkg/helper"
+import "github.com/lshaofan/go-framework/v2/pkg/helper"
 
 // OrganizationCreateRequest 创建组织请求
 type OrganizationCreateRequest struct {
@@ -213,7 +213,7 @@ type OrganizationCreateResponse struct {
 ```go
 package dto
 
-import "github.com/lshaofan/go-framework/pkg/helper"
+import "github.com/lshaofan/go-framework/v2/pkg/helper"
 
 // OrganizationListRequest 组织列表请求
 type OrganizationListRequest struct {
@@ -237,7 +237,7 @@ type OrganizationListResponse struct {
 ```go
 package dto
 
-import "github.com/lshaofan/go-framework/pkg/helper"
+import "github.com/lshaofan/go-framework/v2/pkg/helper"
 
 // OrganizationShowRequest 获取组织详情请求
 type OrganizationShowRequest struct {
@@ -256,7 +256,7 @@ type OrganizationShowResponse struct {
 ```go
 package dto
 
-import "github.com/lshaofan/go-framework/pkg/helper"
+import "github.com/lshaofan/go-framework/v2/pkg/helper"
 
 // OrganizationUpdateRequest 更新组织请求
 type OrganizationUpdateRequest struct {
@@ -279,7 +279,7 @@ type OrganizationUpdateResponse struct {
 ```go
 package dto
 
-import "github.com/lshaofan/go-framework/pkg/helper"
+import "github.com/lshaofan/go-framework/v2/pkg/helper"
 
 // OrganizationPatchRequest 部分更新组织请求
 type OrganizationPatchRequest struct {
@@ -301,7 +301,7 @@ type OrganizationPatchResponse struct {
 ```go
 package dto
 
-import "github.com/lshaofan/go-framework/pkg/helper"
+import "github.com/lshaofan/go-framework/v2/pkg/helper"
 
 // OrganizationDeleteRequest 删除组织请求
 type OrganizationDeleteRequest struct {
@@ -395,7 +395,7 @@ func NewOrganizationService() *OrganizationService {
 package services
 
 import (
-    "github.com/lshaofan/go-framework/pkg/helper"
+    "github.com/lshaofan/go-framework/v2/pkg/helper"
     "your-project/src/application/dto"
     "your-project/src/application/exp"
     "your-project/src/domain/models"
@@ -449,7 +449,7 @@ func (s *OrganizationService) createData(in *dto.OrganizationCreateRequest) (*dt
 package services
 
 import (
-    "github.com/lshaofan/go-framework/pkg/helper"
+    "github.com/lshaofan/go-framework/v2/pkg/helper"
     "your-project/src/application/dto"
 )
 
@@ -513,7 +513,7 @@ package services
 import (
     "errors"
 
-    "github.com/lshaofan/go-framework/pkg/helper"
+    "github.com/lshaofan/go-framework/v2/pkg/helper"
     "gorm.io/gorm"
     "your-project/src/application/dto"
     "your-project/src/application/exp"
@@ -559,7 +559,7 @@ package services
 import (
     "errors"
 
-    "github.com/lshaofan/go-framework/pkg/helper"
+    "github.com/lshaofan/go-framework/v2/pkg/helper"
     "gorm.io/gorm"
     "your-project/src/application/dto"
     "your-project/src/application/exp"
@@ -620,7 +620,7 @@ package services
 import (
     "errors"
 
-    "github.com/lshaofan/go-framework/pkg/helper"
+    "github.com/lshaofan/go-framework/v2/pkg/helper"
     "gorm.io/gorm"
     "your-project/src/application/dto"
     "your-project/src/application/exp"
@@ -683,7 +683,7 @@ package actions
 
 import (
     "github.com/gin-gonic/gin"
-    "github.com/lshaofan/go-framework/pkg/helper"
+    "github.com/lshaofan/go-framework/v2/pkg/helper"
     "your-project/src/application/dto"
     "your-project/src/domain/services"
 )
@@ -696,7 +696,7 @@ import (
 // @Produce      json
 // @Security     BearerAuth
 // @Param        request body dto.OrganizationCreateRequest true "组织信息"
-// @Success      200 {object} helper.DefaultResult{data=dto.OrganizationCreateResponse} "创建成功"
+// @Success      200 {object} helper.Response{result=dto.OrganizationCreateResponse} "创建成功"
 // @Failure      400 {object} helper.DefaultResult "请求参数错误"
 // @Failure      401 {object} helper.DefaultResult "未授权"
 // @Failure      500 {object} helper.DefaultResult "服务器内部错误"
@@ -719,7 +719,7 @@ func OrganizationCreate(c *gin.Context) {
 // @Param        page_size query int false "每页数量" default(10)
 // @Param        name query string false "组织名称（模糊搜索）"
 // @Param        status query int false "状态(1=正常、2=停用)"
-// @Success      200 {object} helper.DefaultResult{data=dto.OrganizationListResponse} "查询成功"
+// @Success      200 {object} helper.Response{result=dto.OrganizationListResponse} "查询成功"
 // @Failure      400 {object} helper.DefaultResult "请求参数错误"
 // @Failure      401 {object} helper.DefaultResult "未授权"
 // @Failure      500 {object} helper.DefaultResult "服务器内部错误"
@@ -739,7 +739,7 @@ func OrganizationList(c *gin.Context) {
 // @Produce      json
 // @Security     BearerAuth
 // @Param        id path int true "组织ID"
-// @Success      200 {object} helper.DefaultResult{data=dto.OrganizationShowResponse} "查询成功"
+// @Success      200 {object} helper.Response{result=dto.OrganizationShowResponse} "查询成功"
 // @Failure      400 {object} helper.DefaultResult "请求参数错误"
 // @Failure      401 {object} helper.DefaultResult "未授权"
 // @Failure      404 {object} helper.DefaultResult "组织不存在"
@@ -761,7 +761,7 @@ func OrganizationShow(c *gin.Context) {
 // @Security     BearerAuth
 // @Param        id path int true "组织ID"
 // @Param        request body dto.OrganizationUpdateRequest true "组织信息"
-// @Success      200 {object} helper.DefaultResult{data=dto.OrganizationUpdateResponse} "更新成功"
+// @Success      200 {object} helper.Response{result=dto.OrganizationUpdateResponse} "更新成功"
 // @Failure      400 {object} helper.DefaultResult "请求参数错误"
 // @Failure      401 {object} helper.DefaultResult "未授权"
 // @Failure      404 {object} helper.DefaultResult "组织不存在"
@@ -824,7 +824,7 @@ var HandleCtxFunc = func(ctx context.Context, c *gin.Context) context.Context {
 ```go
 package repository
 
-import "github.com/lshaofan/go-framework/pkg/helper"
+import "github.com/lshaofan/go-framework/v2/pkg/helper"
 
 // BaseRepository 基础仓储接口（泛型）
 type BaseRepository[T any] interface {
@@ -855,7 +855,7 @@ type IOrganizationRepository interface {
 package dao
 
 import (
-    "github.com/lshaofan/go-framework/pkg/helper"
+    "github.com/lshaofan/go-framework/v2/pkg/helper"
     "gorm.io/gorm"
     "your-project/src/domain/models"
     "your-project/src/interfaces/global"
@@ -967,7 +967,7 @@ package exp
 
 import (
     "net/http"
-    "github.com/lshaofan/go-framework/pkg/helper"
+    "github.com/lshaofan/go-framework/v2/pkg/helper"
 )
 
 // 错误码规范：
@@ -1095,7 +1095,7 @@ type ${MODULE_NAME_UPPER}Data struct {
 // dto/${MODULE_NAME}_create.go
 package dto
 
-import "github.com/lshaofan/go-framework/pkg/helper"
+import "github.com/lshaofan/go-framework/v2/pkg/helper"
 
 type ${MODULE_NAME_UPPER}CreateRequest struct {
     helper.BaseRequest
@@ -1109,7 +1109,7 @@ type ${MODULE_NAME_UPPER}CreateResponse struct {
 // dto/${MODULE_NAME}_list.go
 package dto
 
-import "github.com/lshaofan/go-framework/pkg/helper"
+import "github.com/lshaofan/go-framework/v2/pkg/helper"
 
 type ${MODULE_NAME_UPPER}ListRequest struct {
     helper.BaseRequest
@@ -1155,7 +1155,7 @@ package actions
 
 import (
     "github.com/gin-gonic/gin"
-    "github.com/lshaofan/go-framework/pkg/helper"
+    "github.com/lshaofan/go-framework/v2/pkg/helper"
     "your-project/src/application/dto"
     "your-project/src/domain/services"
 )
@@ -1167,7 +1167,7 @@ import (
 // @Produce      json
 // @Security     BearerAuth
 // @Param        request body dto.${MODULE_NAME_UPPER}CreateRequest true "信息"
-// @Success      200 {object} helper.DefaultResult{data=dto.${MODULE_NAME_UPPER}CreateResponse}
+// @Success      200 {object} helper.Response{result=dto.${MODULE_NAME_UPPER}CreateResponse}
 // @Router       /admin/${MODULE_NAME} [post]
 func ${MODULE_NAME_UPPER}Create(c *gin.Context) {
     req := new(dto.${MODULE_NAME_UPPER}CreateRequest)
@@ -1201,11 +1201,4 @@ func ${MODULE_NAME_UPPER}Create(c *gin.Context) {
 
 ## 版本信息
 
-- **文档版本**: 1.0.0
-- **go-framework 版本**: latest
-- **Go 版本**: 1.23+
-- **更新日期**: 2025-01
-
----
-
-*本文档由 AI Agent 根据 go-framework 源码和项目最佳实践自动生成*
+本指南适用于 go-framework v2，最低 Go 版本为 1.23.6。普通接口输出 `code`、`message`、`result` 和 `request_id`。本指南中原有的注释示例仅供项目内生成工具参考。需要 OpenAPI 3.1 的项目请使用 [Go 示例](examples/openapi/main.go) 生成并验证实际文档。
