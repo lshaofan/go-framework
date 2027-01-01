@@ -3,7 +3,7 @@
 Go module 为 `github.com/lshaofan/go-framework/v2`，最低 Go 版本见 [go.mod](go.mod)。安装指定稳定版本可运行以下命令。
 
 ```sh
-go get github.com/lshaofan/go-framework/v2@v2.0.0
+go get github.com/lshaofan/go-framework/v2@v2.0.1
 go mod tidy
 ```
 

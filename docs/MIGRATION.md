@@ -1,11 +1,11 @@
-# 从 v1.0.6 迁移至 v2.0.0
+# 从 v1.0.6 迁移至 v2.0.1
 
 ## 依赖
 
 在应用的 Go 模块内更新导入路径，所有 `github.com/lshaofan/go-framework/pkg/...` 都改为 `github.com/lshaofan/go-framework/v2/pkg/...`。保留 v1 服务可以独立部署，不需要覆盖旧标签。应用应提交正式模块的 go.mod 和 go.sum，删除仅用于开发本框架的本地 replace。
 
 ```sh
-go get github.com/lshaofan/go-framework/v2@v2.0.0
+go get github.com/lshaofan/go-framework/v2@v2.0.1
 go mod tidy
 go mod verify
 go list -m github.com/lshaofan/go-framework/v2

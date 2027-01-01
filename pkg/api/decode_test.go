@@ -38,3 +38,21 @@ func TestDecodeTooLargePreservesCause(t *testing.T) {
 		t.Fatalf("size error lost: %v", err)
 	}
 }
+
+func TestDecodeNullableTarget(t *testing.T) {
+	type input struct {
+		Name string `json:"name"`
+	}
+	for _, initial := range []*input{nil, {Name: "original"}} {
+		dst := initial
+		if err := DecodeJSON(strings.NewReader(" \nnull\t"), &dst, true, false); err == nil || dst != initial {
+			t.Fatalf("null must be rejected without clearing target %p -> %p, err=%v", initial, dst, err)
+		}
+		if err := DecodeJSON(strings.NewReader(`{"name":"ok"}`), &dst, true, false); err != nil || dst == nil || dst.Name != "ok" {
+			t.Fatalf("object not decoded %+v, err=%v", dst, err)
+		}
+		if err := DecodeJSON(strings.NewReader(`{"extra":4}`), &dst, true, false); err == nil {
+			t.Fatal("strict option lost")
+		}
+	}
+}
