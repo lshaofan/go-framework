@@ -3,14 +3,12 @@ package helper
 import (
 	"errors"
 	"net/http"
+
+	"github.com/lshaofan/go-framework/v2/pkg/api"
 )
 
 // Response  返回数据用于api接口
-type Response struct {
-	Code    int    `json:"code" `
-	Result  any    `json:"result"`
-	Message string `json:"message" `
-}
+type Response = api.Response[any]
 
 // NewResponse 创建返回数据
 func NewResponse(code int, message string, result any) *Response {
@@ -26,7 +24,7 @@ type PageList[T interface{}] struct {
 }
 
 func NewPageList[T interface{}]() *PageList[T] {
-	return &PageList[T]{}
+	return &PageList[T]{Data: []T{}}
 }
 
 // DefaultResult 默认的返回数据结构,用于services处理完业务逻辑后返回给controller的数据结构
@@ -59,16 +57,17 @@ func (r *DefaultResult) SetError(err error) {
 	}
 	// 判断是否为ErrorModel
 	var errModel *ErrorModel
-	if errors.As(err, &errModel) {
+	if errors.As(err, &errModel) && errModel != nil {
 		r.Err = errModel
 		return
 	}
 	r.Err = NewErrorModel(
 		-1,
-		err.Error(),
+		"服务器内部错误",
 		nil,
 		http.StatusInternalServerError,
 	)
+	r.Err.cause = err
 }
 
 // GetData 获取数据
