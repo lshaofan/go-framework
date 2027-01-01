@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/gin-gonic/gin"
+	"github.com/lshaofan/go-framework/v2/pkg/api"
 )
 
 type Action interface {
@@ -39,9 +40,9 @@ func NewBaseAction(c *gin.Context) *BaseAction {
 	}
 }
 
-// BindParam 绑定请求参数（仅使用ShouldBind）
+// BindParam 使用与 HandleRequest 一致的参数绑定规则
 func (a *BaseAction) BindParam(req IBaseRequest, ctxFunc BaseCtxFunc) error {
-	return a.Bind(req, ctxFunc, a.Context.ShouldBind)
+	return a.Bind(req, ctxFunc, a.Action.BindParam)
 }
 
 // Bind 绑定请求参数
@@ -68,10 +69,10 @@ func (a *BaseAction) BindAndValidate(req IBaseRequest, ctxFunc BaseCtxFunc, bind
 
 // Process 统一处理请求
 func (a *BaseAction) Process(req IBaseRequest, serviceCall func(IBaseRequest) *DefaultResult, ctxFunc BaseCtxFunc, bindFuncs ...func(interface{}) error) {
-	ctx, err := a.PrepareRequest(req, ctxFunc, bindFuncs...)
+	_, err := a.PrepareRequest(req, ctxFunc, bindFuncs...)
 	if err != nil {
 		// ⚠️ 检查：如果响应已经被写入（ctxFunc 可能已返回响应），直接返回，不要再写入第二次
-		if a.Context.Writer.Written() {
+		if a.Context.Writer.Written() || a.Context.IsAborted() {
 			return
 		}
 
@@ -80,7 +81,6 @@ func (a *BaseAction) Process(req IBaseRequest, serviceCall func(IBaseRequest) *D
 	}
 
 	// 调用服务
-	req.SetContext(ctx)
 	result := serviceCall(req)
 
 	a.HandleResult(result)
@@ -88,6 +88,7 @@ func (a *BaseAction) Process(req IBaseRequest, serviceCall func(IBaseRequest) *D
 
 // PrepareRequest 统一处理请求参数绑定和上下文设置
 func (a *BaseAction) PrepareRequest(req IBaseRequest, ctxFunc BaseCtxFunc, bindFuncs ...func(interface{}) error) (context.Context, error) {
+	a.Context.Request = api.Begin(a.Context.Writer, a.Context.Request)
 	// 绑定请求参数
 	for _, bindFunc := range bindFuncs {
 		if err := bindFunc(req); err != nil {
@@ -96,10 +97,13 @@ func (a *BaseAction) PrepareRequest(req IBaseRequest, ctxFunc BaseCtxFunc, bindF
 	}
 
 	// 设置上下文
-	ctx := ctxFunc(context.Background(), a.Context)
+	ctx := a.Context.Request.Context()
+	if ctxFunc != nil {
+		ctx = ctxFunc(ctx, a.Context)
+	}
 
 	// ⚠️ 检查：ctxFunc 中可能已经返回了响应（如权限检查失败）
-	if a.Context.Writer.Written() {
+	if a.Context.Writer.Written() || a.Context.IsAborted() {
 		return nil, fmt.Errorf("ctxFunc已返回响应，状态码：%d", a.Context.Writer.Status())
 	}
 

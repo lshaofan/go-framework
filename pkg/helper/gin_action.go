@@ -3,26 +3,14 @@ package helper
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"reflect"
+	"strings"
 	"sync"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
-)
-
-// 绑定策略类型
-type bindStrategyType int
-
-const (
-	bindStrategyNormal  bindStrategyType = iota // 普通绑定（Body/Query/Form）
-	bindStrategyUriOnly                         // 仅 URI 参数
-	bindStrategyMixed                           // 混合参数（URI + Body/Query/Form）
-)
-
-// 绑定策略缓存（全局缓存，所有请求共享）
-var (
-	bindStrategyCache     = make(map[reflect.Type]bindStrategyType)
-	bindStrategyCacheLock sync.RWMutex
+	"github.com/lshaofan/go-framework/v2/pkg/api"
 )
 
 type GinActionImpl struct {
@@ -34,16 +22,16 @@ type GinActionImpl struct {
 /** =================================response================================= */
 
 func (g *GinActionImpl) returnJsonWithStatusOK() {
-	g.c.AbortWithStatusJSON(http.StatusOK, g.res)
-}
-
-func (g *GinActionImpl) returnJsonWithStatusBadRequest() {
-	g.c.AbortWithStatusJSON(http.StatusBadRequest, g.res)
+	g.respond(http.StatusOK, g.res)
 }
 
 // ThrowError 抛出错误
 func (g *GinActionImpl) ThrowError(err *ErrorModel) {
-	g.c.AbortWithStatusJSON(err.HttpStatus, NewResponse(
+	if err == nil || err.HttpStatus < 400 || err.HttpStatus > 599 || err.Code == SUCCESS {
+		g.respond(http.StatusInternalServerError, NewResponse(ERROR, "服务器内部错误", nil))
+		return
+	}
+	g.respond(err.HttpStatus, NewResponse(
 		err.Code,
 		err.Message,
 		err.Result,
@@ -52,22 +40,19 @@ func (g *GinActionImpl) ThrowError(err *ErrorModel) {
 
 // Error 失败
 func (g *GinActionImpl) Error(err any) {
-	g.res = NewResponse(ERROR, "", nil)
-	// 判断err 类型
-	switch err.(type) {
-	case *ErrorModel:
-		g.ThrowError(err.(*ErrorModel))
-		return
+	switch value := err.(type) {
 	case string:
-		g.res.Message = err.(string)
+		g.respond(http.StatusBadRequest, NewResponse(ERROR, value, nil))
 	case error:
-		g.res.Message = err.(error).Error()
-
+		var public *ErrorModel
+		if errors.As(value, &public) {
+			g.ThrowError(public)
+			return
+		}
+		g.respond(http.StatusInternalServerError, NewResponse(ERROR, "服务器内部错误", nil))
 	default:
-		g.res.Message = "未知错误"
-
+		g.respond(http.StatusBadRequest, NewResponse(ERROR, "未知错误", nil))
 	}
-	g.returnJsonWithStatusBadRequest()
 }
 
 // ThrowValidateError 参数验证错误抛出异常
@@ -77,7 +62,7 @@ func (g *GinActionImpl) ThrowValidateError(err error) {
 	if errors.As(err, &errModel) {
 		g.ThrowError(errModel)
 	} else {
-		g.Error(err)
+		g.Error("请求参数格式错误")
 	}
 }
 
@@ -131,152 +116,221 @@ func (g *GinActionImpl) DeleteOkWithMessage(message string) {
 
 /** =================================request================================= */
 
-// BindParam 智能绑定参数（自动检测并处理 URI、Body、Query、Form 等参数）
-// 会自动识别结构体中的标签类型，选择正确的绑定顺序，最后统一验证
-func (g *GinActionImpl) BindParam(param interface{}) error {
-	//	 判断入参是否为指针是否为空
-	if param == nil {
-		panic("绑定参数不能为空")
+func (g *GinActionImpl) respond(status int, res *Response) {
+	g.c.Abort()
+	if g.c.Writer.Written() {
+		return
 	}
-	//	 是否是指针
-	if reflect.TypeOf(param).Kind() != reflect.Ptr {
-		panic("绑定参数必须为指针")
+	g.c.Request = api.Begin(g.c.Writer, g.c.Request)
+	res.RequestID = api.RequestID(g.c.Request.Context())
+	if err := api.Write(g.c.Writer, status, *res); err != nil {
+		_ = g.c.Error(err)
 	}
-
-	// 检测参数结构，决定绑定策略
-	bindStrategy := g.detectBindStrategy(param)
-
-	// 根据策略执行绑定
-	var err error
-	switch bindStrategy {
-	case bindStrategyMixed:
-		// 混合参数（URI + Body/Query/Form）
-		err = g.bindMixedParams(param)
-	case bindStrategyUriOnly:
-		// 仅 URI 参数
-		err = g.bindUriOnly(param)
-	default:
-		// 普通参数（Body/Query/Form）
-		err = g.bindNormalParams(param)
-	}
-
-	return err
 }
 
-// detectBindStrategy 检测绑定策略（带缓存优化）
-func (g *GinActionImpl) detectBindStrategy(param interface{}) bindStrategyType {
-	paramType := reflect.TypeOf(param).Elem()
-
-	// 1. 先尝试从缓存读取（快速路径，读锁）
-	bindStrategyCacheLock.RLock()
-	if strategy, exists := bindStrategyCache[paramType]; exists {
-		bindStrategyCacheLock.RUnlock()
-		return strategy
-	}
-	bindStrategyCacheLock.RUnlock()
-
-	// 2. 缓存未命中，执行检测（慢速路径）
-	strategy := g.detectBindStrategyInternal(paramType)
-
-	// 3. 写入缓存（写锁）
-	bindStrategyCacheLock.Lock()
-	bindStrategyCache[paramType] = strategy
-	bindStrategyCacheLock.Unlock()
-
-	return strategy
+type bindPlan struct {
+	paths, forms, queries fieldSource
+	json                  bool
 }
 
-// detectBindStrategyInternal 内部实现：实际检测逻辑
-func (g *GinActionImpl) detectBindStrategyInternal(paramType reflect.Type) bindStrategyType {
-	hasUri := false
-	hasOther := false
-
-	// 遍历字段检查标签
-	for i := 0; i < paramType.NumField(); i++ {
-		field := paramType.Field(i)
-
-		// 检查是否有 uri 标签
-		if _, ok := field.Tag.Lookup("uri"); ok {
-			hasUri = true
-		}
-
-		// 检查是否有其他绑定标签（json、form、query、header 等）
-		if _, ok := field.Tag.Lookup("json"); ok {
-			hasOther = true
-		}
-		if _, ok := field.Tag.Lookup("form"); ok {
-			hasOther = true
-		}
-		if _, ok := field.Tag.Lookup("query"); ok {
-			hasOther = true
-		}
-
-		// 早期退出优化：如果已经确定是混合模式，无需继续检查
-		if hasUri && hasOther {
-			return bindStrategyMixed
-		}
-	}
-
-	// 决定策略
-	if hasUri && hasOther {
-		return bindStrategyMixed // 混合参数
-	} else if hasUri {
-		return bindStrategyUriOnly // 仅 URI
-	}
-	return bindStrategyNormal // 普通参数
+type fieldSource struct {
+	tag       string
+	fields    map[string][][]int
+	defaults  bool
+	selective bool
 }
 
-// bindMixedParams 绑定混合参数
-func (g *GinActionImpl) bindMixedParams(param interface{}) error {
-	// 1. 先绑定 URI 参数（不验证，不自动写入响应）
-	// ⚠️ 不能使用 g.c.BindUri，因为它会自动写入 400 响应
-	// 使用 mapUri 手动绑定 URI 参数，不触发验证和自动响应
-	_ = g.mapUri(param)
+var plans sync.Map
 
-	// 2. 再绑定 Body/Query/Form 参数（不验证）
-	// 优先绑定 Body（如果存在）
-	if g.c.Request.Body != nil && g.c.Request.ContentLength > 0 {
-		// 使用 ShouldBindBodyWith 绑定 JSON Body（支持重复读取）
-		// 忽略错误，因为可能没有 JSON 字段或 Body 不是 JSON 格式
-		_ = g.c.ShouldBindBodyWith(param, binding.JSON)
+func sourceFor(fields []reflect.StructField, tag string) fieldSource {
+	s := fieldSource{tag: tag, fields: make(map[string][][]int)}
+	for _, f := range fields {
+		if !f.IsExported() {
+			continue
+		}
+		name, opts, _ := strings.Cut(f.Tag.Get(tag), ",")
+		if name == "" || name == "-" {
+			continue
+		}
+		s.fields[name] = append(s.fields[name], f.Index)
+		s.defaults = s.defaults || strings.Contains(opts, "default=")
 	}
-
-	// 绑定 Query 参数（忽略错误）
-	_ = g.c.ShouldBindQuery(param)
-
-	// 3. 最后统一验证
-	if err := binding.Validator.ValidateStruct(param); err != nil {
-		return g.req.GetValidateErr(err, param)
+	// Gin also matches untagged Go field names. Never copy such a fallback
+	// across sources when it collides with an explicit binding.
+	s.selective = s.defaults
+	for _, f := range fields {
+		if f.IsExported() && f.Tag.Get(tag) == "" && len(s.fields[f.Name]) != 0 {
+			s.selective = true
+		}
 	}
-
-	return nil
+	return s
 }
 
-// mapUri 手动绑定 URI 参数（不验证，不自动写入响应）
-// 这是一个安全的 URI 绑定方法，不会触发 Gin 的自动 400 响应
-func (g *GinActionImpl) mapUri(param interface{}) error {
-	// 将 gin.Context.Params 转换为 map[string][]string 格式
-	uriParams := make(map[string][]string)
-	for _, p := range g.c.Params {
-		uriParams[p.Key] = []string{p.Value}
+func planFor(t reflect.Type) *bindPlan {
+	if cached, ok := plans.Load(t); ok {
+		return cached.(*bindPlan)
 	}
-
-	// 使用 binding.Uri 的 BindUri 方法绑定
-	return binding.MapFormWithTag(param, uriParams, "uri")
+	fields := reflect.VisibleFields(t)
+	p := &bindPlan{paths: sourceFor(fields, "uri"), forms: sourceFor(fields, "form"), queries: sourceFor(fields, "query")}
+	for _, f := range fields {
+		if name, ok := f.Tag.Lookup("json"); ok && f.IsExported() && name != "-" {
+			p.json = true
+			break
+		}
+	}
+	actual, _ := plans.LoadOrStore(t, p)
+	return actual.(*bindPlan)
 }
 
-// bindUriOnly 仅绑定 URI 参数
-func (g *GinActionImpl) bindUriOnly(param interface{}) error {
-	err := g.c.ShouldBindUri(param)
-	if err != nil {
-		return g.req.GetValidateErr(err, param)
+func (s *fieldSource) bind(dst any, values url.Values) error {
+	if len(s.fields) == 0 || len(values) == 0 {
+		return nil
+	}
+	filtered := make(url.Values, len(s.fields))
+	for name := range s.fields {
+		if v, ok := values[name]; ok {
+			filtered[name] = v
+		}
+	}
+	if len(filtered) == 0 {
+		return nil
+	}
+	return s.apply(dst, filtered)
+}
+
+func (s *fieldSource) apply(dst any, filtered url.Values) error {
+	if !s.selective {
+		return binding.MapFormWithTag(dst, filtered, s.tag)
+	}
+
+	// Defaults were already applied before the body. On subsequent passes
+	// copy only present keys to preserve explicit values, including zero.
+	v := reflect.ValueOf(dst).Elem()
+	tmp := reflect.New(v.Type())
+	if err := binding.MapFormWithTag(tmp.Interface(), filtered, s.tag); err != nil {
+		return err
+	}
+	for key := range filtered {
+		for _, index := range s.fields[key] {
+			from, err := tmp.Elem().FieldByIndexErr(index)
+			if err != nil {
+				return err
+			}
+			to := v
+			for _, n := range index {
+				if to.Kind() == reflect.Pointer {
+					if to.IsNil() {
+						if !to.CanSet() {
+							return errors.New("无法设置嵌入字段")
+						}
+						to.Set(reflect.New(to.Type().Elem()))
+					}
+					to = to.Elem()
+				}
+				to = to.Field(n)
+			}
+			if !to.CanSet() || !from.CanInterface() {
+				return errors.New("无法设置参数")
+			}
+			to.Set(from)
+		}
 	}
 	return nil
 }
 
-// bindNormalParams 绑定普通参数（Body/Query/Form）
+func (g *GinActionImpl) BindParam(param any) error {
+	v := reflect.ValueOf(param)
+	if v.Kind() != reflect.Pointer || v.IsNil() {
+		return errors.New("绑定参数必须是非空指针")
+	}
+	if v.Elem().Kind() != reflect.Struct {
+		return g.bindNormalParams(param)
+	}
+	p := planFor(v.Elem().Type())
+	if len(p.paths.fields) == 0 && len(p.queries.fields) == 0 && !(p.json && len(p.forms.fields) > 0 && g.c.ContentType() == binding.MIMEJSON) {
+		return g.bindNormalParams(param)
+	}
+	if err := g.bindMixed(param, p); err != nil {
+		return g.req.GetValidateErr(err, param)
+	}
+	if binding.Validator != nil {
+		if err := binding.Validator.ValidateStruct(param); err != nil {
+			return g.req.GetValidateErr(err, param)
+		}
+	}
+	return nil
+}
+
+func (g *GinActionImpl) bindMixed(param any, p *bindPlan) error {
+	r := g.c.Request
+	for _, src := range []*fieldSource{&p.forms, &p.queries} {
+		if src.defaults {
+			if err := binding.MapFormWithTag(param, nil, src.tag); err != nil {
+				return err
+			}
+		}
+	}
+	if r.Body != nil && r.Body != http.NoBody && r.ContentLength != 0 {
+		switch g.c.ContentType() {
+		case binding.MIMEPOSTForm:
+			if err := r.ParseForm(); err != nil {
+				return err
+			}
+			if err := p.forms.bind(param, r.PostForm); err != nil {
+				return err
+			}
+		case binding.MIMEMultipartPOSTForm:
+			if err := r.ParseMultipartForm(32 << 20); err != nil {
+				return err
+			}
+			if err := p.forms.bind(param, r.MultipartForm.Value); err != nil {
+				return err
+			}
+		case binding.MIMEJSON, "":
+			if err := api.DecodeJSON(r.Body, param, binding.EnableDecoderDisallowUnknownFields, binding.EnableDecoderUseNumber); err != nil {
+				return err
+			}
+		default:
+			return errors.New("不支持的请求格式")
+		}
+	}
+	if r.URL.RawQuery != "" {
+		q, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil {
+			return err
+		}
+		if err = p.forms.bind(param, q); err != nil {
+			return err
+		}
+		if err = p.queries.bind(param, q); err != nil {
+			return err
+		}
+	}
+	// Apply authoritative URI values last. Missing segments cannot be supplied by the body.
+	if len(p.paths.fields) == 0 {
+		return nil
+	}
+	paths := make(url.Values, len(p.paths.fields))
+	for key := range p.paths.fields {
+		value, ok := g.c.Params.Get(key)
+		if !ok || value == "" {
+			return errors.New("缺少路径参数")
+		}
+		paths[key] = []string{value}
+	}
+	return p.paths.apply(param, paths)
+}
+
 func (g *GinActionImpl) bindNormalParams(param interface{}) error {
-	err := g.c.ShouldBind(param)
+	var err error
+	if g.c.Request.Method != http.MethodGet && g.c.ContentType() == binding.MIMEJSON {
+		err = api.DecodeJSON(g.c.Request.Body, param, binding.EnableDecoderDisallowUnknownFields, binding.EnableDecoderUseNumber)
+		if err == nil && binding.Validator != nil {
+			err = binding.Validator.ValidateStruct(param)
+		}
+	} else {
+		err = g.c.ShouldBind(param)
+	}
 	if err != nil {
 		return g.req.GetValidateErr(err, param)
 	}

@@ -2,10 +2,11 @@ package helper
 
 import (
 	"fmt"
-	"net/http"
+	"log/slog"
 	"runtime"
 
 	"github.com/gin-gonic/gin"
+	"github.com/lshaofan/go-framework/v2/pkg/api"
 )
 
 func PrintStack() {
@@ -14,39 +15,21 @@ func PrintStack() {
 	fmt.Printf("==> %s\n", string(buf[:n]))
 }
 
-// GinException 异常处理中间件
+// GinException correlates recovered panics without logging request bodies,
+// query strings or panic values. It never replaces a committed response.
 func GinException() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		c.Request = api.Begin(c.Writer, c.Request)
 		defer func() {
-			if err := recover(); err != nil {
-				// 打印堆栈信息
-				PrintStack()
-				logger := NewLogger(map[string]interface{}{"name": "exception", "path": "http"})
-				logFields := make(map[string]interface{})
-				// 记录日志
-				logFields["ip"] = c.ClientIP()
-				logFields["error"] = err
-				logFields["请求地址"] = c.Request.URL
-				logFields["method"] = c.Request.Method
-				// 行号
-				logFields["line"], _, _, _ = runtime.Caller(1)
-				logger.AddErrorLog(logFields)
-				var message string
-				// 判断err类型
-				switch expr := err.(type) {
-				case string:
-					message = expr
-				case error:
-					message = expr.Error()
-				default:
-					message = fmt.Sprintf("%v", expr)
+			if cause := recover(); cause != nil {
+				ctx := c.Request.Context()
+				slog.ErrorContext(ctx, "http handler panic",
+					"request_id", api.RequestID(ctx), "type", fmt.Sprintf("%T", cause),
+					"method", c.Request.Method, "route", c.FullPath())
+				c.Abort()
+				if !c.Writer.Written() {
+					NewGinActionImpl(c).ThrowError(nil)
 				}
-				c.AbortWithStatusJSON(http.StatusInternalServerError, NewResponse(
-					ERROR,
-					message,
-					nil,
-				))
-				return
 			}
 		}()
 		c.Next()
